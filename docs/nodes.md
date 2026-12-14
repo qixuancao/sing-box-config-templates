@@ -70,16 +70,21 @@ select auto streaming ai telegram microsoft apple google github direct GLOBAL
 | 类型 | 支持的设置 |
 | --- | --- |
 | `naive+https://` | 用户名、密码、SNI；默认按 TCP 处理 |
-| `hy2://` / `hysteria2://` | 密码、SNI、ALPN、证书校验选项、Salamander 混淆、`mport` / `ports` 端口跳跃、`upmbps` / `downmbps` |
-| `tuic://` | UUID、密码、SNI、ALPN、证书校验选项、`congestion_control`、`udp_relay_mode`、`zero_rtt_handshake` |
-| `anytls://` | 密码、SNI、ALPN、uTLS `fp`、证书校验选项 |
+| `hy2://` / `hysteria2://` | 密码、SNI、ALPN、证书校验选项、Salamander 混淆、`mport` / `ports` 端口跳跃、`hop-interval`（纯数字按秒）、`upmbps` / `downmbps` |
+| `tuic://` | UUID、密码、SNI、ALPN、证书校验选项（含 `allow_insecure`）、`congestion_control`、`udp_relay_mode`、`zero_rtt_handshake` |
+| `anytls://` | 密码、SNI、ALPN、uTLS `fp`、证书校验选项；兼容 Sub-Store 附带的 `security=tls`、`type=tcp`、`packetEncoding=none` |
 | `trojan://` | TLS、SNI、ALPN、TCP / WebSocket（含 `?ed=` Early Data）/ gRPC / HTTPUpgrade |
 | `vless://` | UUID、TLS / Reality、Vision、上述传输与 `packetEncoding` |
 | `vmess://` | V2RayN Base64 JSON 与 URL 格式、常见加密、TLS、上述传输（含 WebSocket `?ed=`） |
-| `ss://` | SIP002 与旧版 Base64 格式、常见 AEAD / 2022 加密 |
-| `socks5://` / `socks://` | 必选端口、可选明文或 Base64 用户名与密码 |
+| `ss://` | SIP002 与旧版 Base64 格式、常见 AEAD / 2022 加密；`udp=0` 记为仅 TCP，`tfo=1` / `uot=1` 写入对应字段 |
+| `socks5://` / `socks://` | 必选端口、可选明文或 Base64 用户名与密码；节点名可含空格 |
 
-未支持的参数会报错，例如 SS 插件、XHTTP 或 Hysteria2 证书 pin，避免转换时悄悄丢失设置。
+Sub-Store 导出的 VLESS / VMess 链接中，`packetEncoding=packet` 对应 `packetaddr`，
+`packetEncoding=none` 写入空字符串，避免 VLESS 默认启用 XUDP。SS 和 TUIC 的 `udp=0`
+表示仅转发 TCP。Hysteria2 的 `fastopen` 和 TUIC 的 `fast_open` 不适用于 QUIC，
+仅校验取值。多个证书校验参数别名同时出现时，取值必须一致。
+
+未支持的参数仍会报错，例如 SS 插件、XHTTP、ECH 或 Hysteria2 证书 pin，避免转换时悄悄丢失设置。
 这类配置可使用原生 sing-box 节点 JSON，再用实际内核检查。HTTP(S) 订阅地址不是节点
 分享链接，请从客户端导出节点后输入。
 

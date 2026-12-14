@@ -1,5 +1,5 @@
 import {requireValue, fail} from '../errors.mjs';
-import {plain} from '../values.mjs';
+import {hasOwn, plain} from '../values.mjs';
 
 export function decode(value) {
   try { return decodeURIComponent(value); } catch { fail('encoding'); }
@@ -11,17 +11,29 @@ export function base64(value) {
     return new TextDecoder('utf-8', {fatal: true}).decode(Uint8Array.from(raw, c => c.charCodeAt(0)));
   } catch { fail('encoding'); }
 }
+function tryURL(text) {
+  try { return new URL(text); } catch { return null; }
+}
 export function checkedURL(text) {
-  requireValue(!/[\s\\\u0000-\u001f\u007f]/u.test(text) && !/%(?![0-9a-f]{2})/i.test(text), 'link');
-  let url;
-  try { url = new URL(text); } catch { fail('link'); }
-  requireValue(url.hostname && (!url.pathname || url.pathname === '/'), 'link');
+  // Sub-Store may leave spaces in the name, but never allow them in the address or query.
+  requireValue(!/\s/u.test(text.split('#', 1)[0]) && !/[\\\u0000-\u001f\u007f]/u.test(text) && !/%(?![0-9a-f]{2})/i.test(text), 'link');
+  // Check the raw authority and path before URL can normalize extra slashes or dot segments.
+  const authority = /^[a-z][a-z\d+.-]*:\/\/([^/?#]+)\/?(?:[?#]|$)/i.exec(text)?.[1];
+  requireValue(authority && !authority.endsWith(':'), 'link');
+  let url = tryURL(text);
+  if (!url?.hostname) {
+    // Older Chromium treats custom schemes as opaque paths. Parse locally with
+    // a standard scheme whose default port won't hide the explicit node port.
+    const scheme = /:0*80$/.test(authority) ? 'https' : 'http';
+    url = tryURL(scheme + text.slice(text.indexOf(':')));
+  }
+  requireValue(url?.hostname && (!url.pathname || url.pathname === '/'), 'link');
   return url;
 }
 export function parameters(url, allowed) {
   const result = Object.create(null);
   for (const [key, value] of url.searchParams) {
-    requireValue(allowed.includes(key) && !Object.hasOwn(result, key), 'parameters');
+    requireValue(allowed.includes(key) && !hasOwn(result, key), 'parameters');
     result[key] = value;
   }
   return result;
@@ -41,11 +53,10 @@ export function tls(url, params, security = 'tls') {
   if (security === 'none') return undefined;
   requireValue(['tls', 'reality'].includes(security), 'security');
   requireValue(!(params.sni && params.peer && params.sni !== params.peer), 'parameters');
-  const result = {enabled: true, server_name: params.sni || params.peer || host(url), insecure: false};
-  if (params.insecure !== undefined || params.allowInsecure !== undefined) {
-    requireValue(!(params.insecure !== undefined && params.allowInsecure !== undefined), 'parameters');
-    result.insecure = boolean(params.insecure ?? params.allowInsecure);
-  }
+  // Some exporters supply several aliases for the same switch. They must agree.
+  const insecure = [params.insecure, params.allowInsecure, params.allow_insecure].filter(value => value !== undefined).map(boolean);
+  requireValue(insecure.every(value => value === insecure[0]), 'parameters');
+  const result = {enabled: true, server_name: params.sni || params.peer || host(url), insecure: insecure[0] ?? false};
   if (params.alpn) {
     result.alpn = params.alpn.split(',');
     requireValue(result.alpn.every(plain), 'parameters');

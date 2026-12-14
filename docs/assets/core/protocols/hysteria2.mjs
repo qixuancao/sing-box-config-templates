@@ -19,10 +19,17 @@ function positiveMbps(value) {
   return num;
 }
 
+function hopInterval(value) {
+  requireValue(/^[1-9]\d{0,5}(?:ms|s|m|h)?$/.test(value), 'parameters');
+  return /^\d+$/.test(value) ? `${value}s` : value;
+}
+
 export function parseHysteria2(url, node) {
-  const params = parameters(url, ['sni', 'peer', 'alpn', 'insecure', 'allowInsecure', 'obfs', 'obfs-password', 'mport', 'ports', 'upmbps', 'downmbps', 'pinSHA256']);
+  const params = parameters(url, ['sni', 'peer', 'alpn', 'insecure', 'allowInsecure', 'allow_insecure', 'obfs', 'obfs-password', 'mport', 'ports', 'upmbps', 'downmbps', 'pinSHA256', 'fastopen', 'hop-interval']);
   requireValue(params.pinSHA256 === undefined, 'parameters');
   requireValue(!(params.mport !== undefined && params.ports !== undefined), 'parameters');
+  // fastopen is a TCP hint. Hysteria2 is QUIC, so recognize it and do not write a misleading dial field.
+  if (params.fastopen !== undefined) boolean(params.fastopen);
   node.password = decode(url.username) + (url.password ? `:${decode(url.password)}` : '');
   requireValue(plain(node.password), 'credentials');
   node.tls = tls(url, params);
@@ -34,12 +41,16 @@ export function parseHysteria2(url, node) {
   if (mport !== undefined) node.server_ports = parsePortRanges(mport);
   if (params.upmbps !== undefined) node.up_mbps = positiveMbps(params.upmbps);
   if (params.downmbps !== undefined) node.down_mbps = positiveMbps(params.downmbps);
+  if (params['hop-interval'] !== undefined) node.hop_interval = hopInterval(params['hop-interval']);
 
   return node;
 }
 
 export function parseTuic(url, node) {
-  const params = parameters(url, ['sni', 'peer', 'alpn', 'insecure', 'allowInsecure', 'congestion_control', 'udp_relay_mode', 'zero_rtt_handshake', 'reduce_rtt']);
+  const params = parameters(url, ['sni', 'peer', 'alpn', 'insecure', 'allowInsecure', 'allow_insecure', 'congestion_control', 'udp_relay_mode', 'zero_rtt_handshake', 'reduce_rtt', 'fast_open', 'udp']);
+  // Fast Open does not apply to QUIC, but udp controls what the node can relay.
+  if (params.fast_open !== undefined) boolean(params.fast_open);
+  if (params.udp !== undefined && !boolean(params.udp)) node.network = 'tcp';
   let uuid = decode(url.username), password = decode(url.password);
   if (!url.password && uuid.includes(':')) {
     const colon = uuid.indexOf(':');
@@ -67,7 +78,14 @@ export function parseTuic(url, node) {
 }
 
 export function parseAnyTLS(url, node) {
-  const params = parameters(url, ['sni', 'peer', 'alpn', 'fp', 'insecure', 'allowInsecure']);
+  const params = parameters(url, ['sni', 'peer', 'alpn', 'fp', 'insecure', 'allowInsecure', 'allow_insecure', 'security', 'type', 'headerType', 'encryption', 'packetEncoding', 'udp', 'network']);
+  // Sub-Store builds AnyTLS links with the VLESS producer, then appends capability hints.
+  requireValue(params.security === undefined || params.security === 'tls', 'security');
+  requireValue((params.type === undefined || params.type === 'tcp') && (params.headerType === undefined || params.headerType === 'none'), 'parameters');
+  requireValue((params.encryption === undefined || params.encryption === 'none') && (params.packetEncoding === undefined || params.packetEncoding === 'none'), 'parameters');
+  // Here network=tcp describes the transport. sing-box AnyTLS has no network field.
+  requireValue(params.network === undefined || params.network === 'tcp', 'transport');
+  requireValue(params.udp === undefined || boolean(params.udp), 'parameters');
   node.password = decode(url.username) + (url.password ? `:${decode(url.password)}` : '');
   requireValue(plain(node.password), 'credentials');
   node.tls = tls(url, params);

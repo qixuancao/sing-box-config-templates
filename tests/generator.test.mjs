@@ -8,10 +8,53 @@ import {spawnSync} from 'node:child_process';
 import {parseNodes, validateNodes, renderConfig, customizeTemplate, profilePath, errorMessage, ConfigError, PLATFORMS, CORES} from '../docs/assets/config-core.mjs';
 import {PROFILES} from '../docs/assets/profiles.mjs';
 import {clone, MAX_JSON_DEPTH} from '../docs/assets/core/values.mjs';
-import {uuid, links, tcp, udp, legacyPassword, legacySS} from './fixtures.mjs';
+import {uuid, links, tcp, udp, legacyPassword, legacySS, subStoreLinks} from './fixtures.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const deepNodes = depth => '{"outbounds":[{"type":"http","tag":"test","server":"example.com","server_port":443,"extra":' + '['.repeat(depth) + '0' + ']'.repeat(depth) + '}]}';
+
+test('older browsers with opaque custom URLs or missing Object.hasOwn preserve node fields', () => {
+  const NativeURL = globalThis.URL, hasOwn = Object.hasOwn;
+  const input = [links.hy2, links.naive, 'hy2://password@[2001:db8::1]#Demo Node',
+    'socks://example.com:80', 'socks://example.com:443', subStoreLinks].join('\n');
+  const expected = parseNodes(input);
+  try {
+    Object.hasOwn = undefined;
+    globalThis.URL = class extends NativeURL {
+      constructor(text) {
+        if (text.startsWith('hy2:')) return {hostname: '', pathname: text.slice(4)};
+        if (!/^https?:/.test(text)) throw new TypeError();
+        super(text);
+      }
+    };
+    assert.equal(profilePath('android', '1.15'), 'platforms/android/1.15/fakeip.json');
+    assert.deepEqual(parseNodes(input), expected);
+    assert.throws(() => parseNodes('socks://example.com'), {code: 'port'});
+    assert.throws(() => parseNodes('hy2://pass@example.com?sni=a&sni=b'), {code: 'parameters'});
+  } finally {
+    globalThis.URL = NativeURL;
+    Object.hasOwn = hasOwn;
+  }
+});
+
+test('Sub-Store URI options preserve credentials, TLS and UDP capabilities', () => {
+  const {outbounds, udp_outbounds} = parseNodes(subStoreLinks);
+  const [ss, uot, hy2, tuic, anytls, vless, vmess, socks] = outbounds;
+  assert.equal(ss.password, 'ab?'); // Standard Base64 userinfo ends in a slash.
+  assert.equal(ss.server_port, 80);
+  assert.equal(ss.tcp_fast_open, true);
+  assert.equal(uot.udp_over_tcp, true);
+  assert.equal(hy2.hop_interval, '30s');
+  assert.deepEqual(hy2.server_ports, ['20000:30000']);
+  assert.equal(tuic.tls.insecure, true);
+  assert.equal(anytls.tls.insecure, true);
+  assert.equal(anytls.tls.utls.fingerprint, 'chrome');
+  assert.equal(vless.packet_encoding, '');
+  assert.equal(vmess.packet_encoding, 'packetaddr');
+  assert.equal(socks.tag, '香港 01');
+  assert.equal(socks.username, undefined);
+  assert.deepEqual(udp_outbounds, ['UOT', 'Hy2', 'Any', 'VLESS', 'VMess', '香港 01']);
+});
 
 test('five link adapters preserve decoded credentials, TLS and transport', () => {
   const document = parseNodes(Object.values(links).join('\n'));
@@ -175,6 +218,17 @@ test('invalid or unsupported link options fail without exposing input', () => {
     `naive+https://user:${secret}@example.com:70000`,
     `naive+https://user:${secret}@example.com/path`,
     `naive+https://user:${secret}@example.com#%ZZ`,
+    `hy2:///${secret}@example.com:443`,
+    `hy2://${secret}@example.com:443/path/..`,
+    `hy2://${secret}@example.com:443?sni=bad name`,
+    `hy2://${secret}@example.com:443?hop-interval=0`,
+    `hy2://${secret}@example.com:443?fastopen=invalid`,
+    `anytls://${secret}@example.com:443?insecure=0&allowInsecure=1`,
+    `anytls://${secret}@example.com:443?security=none`,
+    `anytls://${secret}@example.com:443?type=ws`,
+    `vless://${uuid}@example.com:443?security=none&allow_insecure=1`,
+    `vless://${uuid}@example.com:443?packetEncoding=unknown`,
+    `ss://${btoa('aes-128-gcm:' + secret)}@example.com:8388?udp=bad`,
     `trojan://${secret}@example.com:443?type=xhttp`,
     `trojan://${secret}@example.com:443?type=tcp&headerType=http`,
     `trojan://${secret}@example.com:443?security=none`,

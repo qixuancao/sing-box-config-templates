@@ -88,6 +88,14 @@ try {
     assert.equal(await evaluate("document.getElementById('nodes-input').value"), '');
     assert.equal(await evaluate("document.getElementById('download-json').disabled"), true);
     const before = requests.length;
+    await evaluate(`document.getElementById('example').click();
+      document.getElementById('core').value = '1.15';
+      document.getElementById('core').dispatchEvent(new Event('change'));
+      document.getElementById('generate').click()`);
+    assert.equal(await generated(), true, `example button: ${await evaluate("document.getElementById('status').textContent")}`);
+    const demo = JSON.parse(await evaluate("document.getElementById('json-preview').value"));
+    assert.deepEqual(demo.outbounds.slice(0, 2).map(n => [n.tag, n.type, n.server_port]),
+      [['Demo-Hysteria2', 'hysteria2', 443], ['Demo-Naive', 'naive', 443]]);
     await input(sample);
     for (const [platform, scenarios] of Object.entries(PLATFORMS)) {
       for (const core of CORES) {

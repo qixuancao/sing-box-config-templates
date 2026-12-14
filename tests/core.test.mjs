@@ -6,9 +6,10 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {parseNodes, renderConfig, customizeTemplate, profilePath} from '../docs/assets/config-core.mjs';
 import {PROFILES} from '../docs/assets/profiles.mjs';
-import {uuid, links, legacySS} from './fixtures.mjs';
+import {uuid, links, legacySS, subStoreLinks} from './fixtures.mjs';
 
 const extraLinks = {
+  subStoreLinks,
   vmess: 'vmess://' + Buffer.from(JSON.stringify({
     v: '2', ps: 'VMess', add: 'example.com', port: 443, id: uuid, aid: 0,
     scy: 'auto', net: 'ws', host: 'example.com', path: '/ws?ed=2048', tls: 'tls', sni: 'example.com',

@@ -1,5 +1,5 @@
 import {requireValue} from '../errors.mjs';
-import {base64, checkedURL, decode, host, port, parameters} from './common.mjs';
+import {base64, boolean, checkedURL, decode, host, port, parameters} from './common.mjs';
 
 export function parseShadowsocks(text) {
   // SIP002 userinfo and the older whole-authority Base64 form.
@@ -16,16 +16,26 @@ export function parseShadowsocks(text) {
     const tail = text.slice(5 + body.length);
     url = checkedURL(`ss://${address}${tail}`);
   } else {
-    url = checkedURL(text);
-    credential = decode(url.username);
-    if (url.password) credential += `:${decode(url.password)}`;
-    else credential = base64(credential);
+    const userinfo = body.slice(0, body.lastIndexOf('@'));
+    if (userinfo.includes(':')) {
+      url = checkedURL(text);
+      credential = `${decode(url.username)}:${decode(url.password)}`;
+    } else {
+      // Sub-Store uses standard Base64: a literal '/' here is not a URL path.
+      credential = base64(decode(userinfo));
+      url = checkedURL(`ss://${text.slice(5 + userinfo.length + 1)}`);
+    }
   }
   requireValue(url.port, 'port');
-  parameters(url, []); // Plugins need native JSON; never silently discard one.
+  // udp/tfo/uot are capability hints. Plugins still need native JSON and must not be dropped.
+  const params = parameters(url, ['udp', 'tfo', 'uot']);
   const colon = credential.indexOf(':');
   requireValue(colon > 0 && colon < credential.length - 1, 'credentials');
   const method = credential.slice(0, colon);
   requireValue(['aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305', '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305'].includes(method), 'method');
-  return {type: 'shadowsocks', tag: decode(url.hash.slice(1)), server: host(url), server_port: port(url), method, password: credential.slice(colon + 1)};
+  const node = {type: 'shadowsocks', tag: decode(url.hash.slice(1)), server: host(url), server_port: port(url), method, password: credential.slice(colon + 1)};
+  if (params.udp !== undefined && !boolean(params.udp)) node.network = 'tcp';
+  if (params.tfo !== undefined && boolean(params.tfo)) node.tcp_fast_open = true;
+  if (params.uot !== undefined && boolean(params.uot)) node.udp_over_tcp = true;
+  return node;
 }

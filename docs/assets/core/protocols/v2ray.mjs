@@ -5,27 +5,31 @@ import {base64, checkedURL, decode, host, parameters, port, tls, transport} from
 const VMESS_CIPHERS = ['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none', 'zero'];
 
 export function parseV2Ray(url, node) {
-  const params = parameters(url, ['security', 'sni', 'peer', 'alpn', 'fp', 'insecure', 'allowInsecure', 'type', 'headerType', 'host', 'path', 'serviceName', 'mode', 'ed', 'encryption', 'flow', 'pbk', 'sid', 'packetEncoding']);
+  const params = parameters(url, ['security', 'sni', 'peer', 'alpn', 'fp', 'insecure', 'allowInsecure', 'allow_insecure', 'type', 'headerType', 'host', 'path', 'serviceName', 'mode', 'ed', 'encryption', 'flow', 'pbk', 'sid', 'packetEncoding']);
   requireValue(!url.password, 'credentials');
   if (node.type === 'vless') {
     node.uuid = decode(url.username); requireValue(UUID.test(node.uuid), 'uuid');
     requireValue(params.encryption === undefined || params.encryption === 'none', 'parameters');
     if (params.flow) { requireValue(params.flow === 'xtls-rprx-vision', 'flow'); node.flow = params.flow; }
-    if (params.packetEncoding) { requireValue(['xudp', 'packetaddr'].includes(params.packetEncoding), 'parameters'); node.packet_encoding = params.packetEncoding; }
   } else if (node.type === 'vmess') {
     node.uuid = decode(url.username); requireValue(UUID.test(node.uuid), 'uuid');
     const cipher = params.encryption || 'auto';
     requireValue(VMESS_CIPHERS.includes(cipher), 'method');
     node.security = cipher;
     requireValue(params.flow === undefined, 'flow');
-    if (params.packetEncoding) { requireValue(['xudp', 'packetaddr'].includes(params.packetEncoding), 'parameters'); node.packet_encoding = params.packetEncoding; }
   } else {
     node.password = decode(url.username); requireValue(plain(node.password), 'credentials');
     requireValue(params.flow === undefined && params.encryption === undefined && params.packetEncoding === undefined, 'parameters');
   }
+  if (params.packetEncoding) {
+    const encoding = params.packetEncoding;
+    requireValue(['none', 'packet', 'packetaddr', 'xudp'].includes(encoding), 'parameters');
+    // Omitting packet_encoding selects XUDP for VLESS; explicitly disable it for none.
+    node.packet_encoding = encoding === 'none' ? '' : encoding === 'packet' ? 'packetaddr' : encoding;
+  }
   const security = params.security || (node.type === 'trojan' ? 'tls' : 'none');
   if (node.type === 'trojan') requireValue(security === 'tls', 'security');
-  if (security === 'none') requireValue(!['sni', 'peer', 'alpn', 'fp', 'insecure', 'allowInsecure', 'pbk', 'sid'].some(k => params[k] !== undefined), 'security');
+  if (security === 'none') requireValue(!['sni', 'peer', 'alpn', 'fp', 'insecure', 'allowInsecure', 'allow_insecure', 'pbk', 'sid'].some(k => params[k] !== undefined), 'security');
   node.tls = tls(url, params, security); node.transport = transport(params);
   if (node.flow) requireValue(!node.transport && node.tls?.enabled, 'flow');
   if (node.tls === undefined) delete node.tls;
@@ -105,6 +109,7 @@ export function parseSocks(text) {
     let username = decode(url.username), password = decode(url.password);
     if (!url.password && !username.includes(':')) {
       const decoded = base64(username);
+      if (decoded === ':') return node; // Sub-Store encodes the empty pair for unauthenticated SOCKS.
       const colon = decoded.indexOf(':');
       requireValue(colon > 0 && colon < decoded.length - 1, 'credentials');
       username = decoded.slice(0, colon);
